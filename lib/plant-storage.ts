@@ -434,6 +434,13 @@ export function isFirstVisit(): boolean {
   return !localStorage.getItem(FIRST_VISIT_KEY)
 }
 
+// ISO timestamp of when monitoring first started in this browser (set on the
+// first visit), or null if it hasn't started yet.
+export function getMonitoringStart(): string | null {
+  if (typeof window === "undefined") return null
+  return localStorage.getItem(FIRST_VISIT_KEY)
+}
+
 // Kick off the sensor-monitoring "logger". Call this the moment the user enters
 // the site (not just when they open the demo): on the first visit it seeds the
 // demo data and stamps the start time; on later visits it backfills the readings

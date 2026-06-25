@@ -59,6 +59,7 @@ import {
   type AppSettings,
   type SpeciesInfo,
   bootstrapMonitoring,
+  getMonitoringStart,
   getPlants,
   addPlant,
   updatePlant,
@@ -141,6 +142,9 @@ export function AppDemo({ onBack }: AppDemoProps) {
   const [settings, setSettings] = useState<AppSettings | null>(null)
   const [historyView, setHistoryView] = useState<"humidity" | "light" | "temperature" | "all">("all")
   const historyUpdateRef = useRef<NodeJS.Timeout | null>(null)
+  // When monitoring first started (ISO) and a ticking "now" to drive the live uptime.
+  const [monitoringStart, setMonitoringStart] = useState<string | null>(null)
+  const [nowTs, setNowTs] = useState(() => Date.now())
 
   // Initialize storage and load data
   useEffect(() => {
@@ -148,6 +152,7 @@ export function AppDemo({ onBack }: AppDemoProps) {
     // while the app was closed. page.tsx already runs this on first site entry,
     // but we keep it here so the demo also works if rendered on its own.
     bootstrapMonitoring()
+    setMonitoringStart(getMonitoringStart())
     refreshData()
 
     // Live capture while the demo tab is open: record a reading every 5 minutes.
@@ -173,6 +178,12 @@ export function AppDemo({ onBack }: AppDemoProps) {
         clearTimeout(historyUpdateRef.current)
       }
     }
+  }, [])
+
+  // Tick every second so the "monitoring on" uptime counter stays live.
+  useEffect(() => {
+    const tick = setInterval(() => setNowTs(Date.now()), 1000)
+    return () => clearInterval(tick)
   }, [])
 
   const refreshData = useCallback(() => {
@@ -274,6 +285,24 @@ export function AppDemo({ onBack }: AppDemoProps) {
     }
   }) || []
 
+  // Live "monitoring on since…" labels for the header status indicator.
+  const uptimeLabel = (() => {
+    if (!monitoringStart) return ""
+    let secs = Math.max(0, Math.floor((nowTs - new Date(monitoringStart).getTime()) / 1000))
+    const days = Math.floor(secs / 86400); secs -= days * 86400
+    const hours = Math.floor(secs / 3600); secs -= hours * 3600
+    const mins = Math.floor(secs / 60); secs -= mins * 60
+    if (days > 0) return `${days}d ${hours}h ${mins}m`
+    if (hours > 0) return `${hours}h ${mins}m ${secs}s`
+    if (mins > 0) return `${mins}m ${secs}s`
+    return `${secs}s`
+  })()
+  const startLabel = monitoringStart
+    ? new Date(monitoringStart).toLocaleString("es-AR", {
+        day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit"
+      })
+    : ""
+
   return (
     <div className="min-h-screen bg-background pb-20 md:pb-0">
       {/* Mobile App Header */}
@@ -316,6 +345,27 @@ export function AppDemo({ onBack }: AppDemoProps) {
                 <Settings className="w-5 h-5" />
               </Button>
             </div>
+          </div>
+
+          {/* Monitoring status: shows the sensor logger is on and for how long */}
+          <div
+            className="mt-2 flex items-center justify-center gap-2 text-xs"
+            title={startLabel ? `Encendido desde el ${startLabel}` : undefined}
+          >
+            <span className="relative flex h-2 w-2" aria-hidden>
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-green-500 opacity-75" />
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-green-500" />
+            </span>
+            <span className="font-medium text-foreground">Monitoreo activo</span>
+            {uptimeLabel && (
+              <>
+                <span className="text-muted-foreground" aria-hidden>·</span>
+                <span className="text-muted-foreground">
+                  encendido hace{" "}
+                  <span className="font-medium text-foreground tabular-nums">{uptimeLabel}</span>
+                </span>
+              </>
+            )}
           </div>
         </div>
       </header>

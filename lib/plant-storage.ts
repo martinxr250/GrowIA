@@ -82,6 +82,7 @@ const ALERTS_KEY = "growia_alerts"
 const SETTINGS_KEY = "growia_settings"
 const SPECIES_KEY = "growia_species"
 const LAST_HISTORY_UPDATE_KEY = "growia_last_history_update"
+const FIRST_VISIT_KEY = "growia_first_visit"
 
 // Default plants with real images
 const defaultPlants: Plant[] = [
@@ -421,6 +422,29 @@ export function initializeStorage(): void {
   if (!localStorage.getItem(LAST_HISTORY_UPDATE_KEY)) {
     localStorage.setItem(LAST_HISTORY_UPDATE_KEY, new Date().toISOString())
   }
+
+  if (!localStorage.getItem(FIRST_VISIT_KEY)) {
+    localStorage.setItem(FIRST_VISIT_KEY, new Date().toISOString())
+  }
+}
+
+// True only the very first time the site is opened in this browser.
+export function isFirstVisit(): boolean {
+  if (typeof window === "undefined") return false
+  return !localStorage.getItem(FIRST_VISIT_KEY)
+}
+
+// Kick off the sensor-monitoring "logger". Call this the moment the user enters
+// the site (not just when they open the demo): on the first visit it seeds the
+// demo data and stamps the start time; on later visits it backfills the readings
+// that should have been captured while the app was closed, so the history behaves
+// like an always-on IoT device that has been running since the first visit.
+export function bootstrapMonitoring(): { firstVisit: boolean } {
+  if (typeof window === "undefined") return { firstVisit: false }
+  const firstVisit = isFirstVisit()
+  initializeStorage()
+  updateAllPlantsHistory()
+  return { firstVisit }
 }
 
 // Plants CRUD
@@ -712,24 +736,66 @@ export function simulateHistoryUpdate(): void {
   })
 }
 
-// Update all plants history (call this periodically)
+// Backfill the readings that should have been captured while the app was closed,
+// based on the real time elapsed since the last update. This lets the monitoring
+// behave like an always-on logger that has been running since the first visit,
+// instead of only recording while the demo tab is open. Runs in a single pass
+// (one read / one write) and intentionally does NOT emit alerts, so returning
+// after a long absence doesn't flood the alert feed with historical readings.
 export function updateAllPlantsHistory(): void {
-  const lastUpdate = localStorage.getItem(LAST_HISTORY_UPDATE_KEY)
+  if (typeof window === "undefined") return
+
+  const lastUpdateStr = localStorage.getItem(LAST_HISTORY_UPDATE_KEY)
   const now = new Date()
-  
-  if (lastUpdate) {
-    const lastUpdateTime = new Date(lastUpdate)
-    const hoursSinceUpdate = (now.getTime() - lastUpdateTime.getTime()) / (1000 * 60 * 60)
-    
-    // Only update if at least 2 hours have passed
-    if (hoursSinceUpdate < 2) return
+
+  if (!lastUpdateStr) {
+    localStorage.setItem(LAST_HISTORY_UPDATE_KEY, now.toISOString())
+    return
   }
-  
+
+  const TWO_HOURS_MS = 2 * 60 * 60 * 1000
+  const lastUpdate = new Date(lastUpdateStr).getTime()
+  let missedSlots = Math.floor((now.getTime() - lastUpdate) / TWO_HOURS_MS)
+
+  // Nothing to do until at least one 2-hour slot has elapsed.
+  if (missedSlots < 1) return
+
+  // Cap to the history window (168 entries = 14 days) so a long absence can't
+  // generate an unbounded number of readings.
+  missedSlots = Math.min(missedSlots, 168)
+
   const plants = getPlants()
   plants.forEach(plant => {
-    addHistoryEntry(plant.id)
+    for (let i = 1; i <= missedSlots; i++) {
+      const timestamp = new Date(lastUpdate + i * TWO_HOURS_MS)
+      const hour = timestamp.getHours()
+
+      // Soil slowly dries out; light follows the day/night cycle; temperature
+      // drifts with a small random walk around the current value.
+      const humidityChange = plant.humidity > plant.humidityMin ? -Math.random() * 4 : Math.random() * 3
+      const lightVariation = hour >= 6 && hour <= 18 ? (Math.random() - 0.3) * 150 : -plant.light * 0.6
+      const tempChange = (Math.random() - 0.5) * 3
+
+      plant.humidity = Math.max(5, Math.min(95, Math.round(plant.humidity + humidityChange)))
+      plant.light = Math.max(0, Math.round(plant.light + lightVariation))
+      plant.temperature = Math.max(5, Math.min(40, Math.round((plant.temperature + tempChange) * 10) / 10))
+
+      plant.history.push({
+        timestamp: timestamp.toISOString(),
+        humidity: plant.humidity,
+        light: plant.light,
+        temperature: plant.temperature
+      })
+    }
+
+    if (plant.history.length > 168) {
+      plant.history = plant.history.slice(-168)
+    }
   })
-  
+
+  // Refresh statuses/health for the final (current) values, then persist once.
+  const updated = plants.map(plant => recalculateStatus(plant))
+  savePlants(updated)
   localStorage.setItem(LAST_HISTORY_UPDATE_KEY, now.toISOString())
 }
 

@@ -58,7 +58,7 @@ import {
   type Alert,
   type AppSettings,
   type SpeciesInfo,
-  initializeStorage,
+  bootstrapMonitoring,
   getPlants,
   addPlant,
   updatePlant,
@@ -144,17 +144,31 @@ export function AppDemo({ onBack }: AppDemoProps) {
 
   // Initialize storage and load data
   useEffect(() => {
-    initializeStorage()
+    // Idempotent: seeds data on first visit and backfills any readings missed
+    // while the app was closed. page.tsx already runs this on first site entry,
+    // but we keep it here so the demo also works if rendered on its own.
+    bootstrapMonitoring()
     refreshData()
-    
-      // Set up interval to extract data every 5 minutes and record history
-      const historyInterval = setInterval(() => {
-        extractAndRecordNow()
+
+    // Live capture while the demo tab is open: record a reading every 5 minutes.
+    const historyInterval = setInterval(() => {
+      extractAndRecordNow()
+      refreshData()
+    }, 5 * 60 * 1000) // 5 minutes
+
+    // Browsers throttle/pause setInterval in background tabs, so catch up the
+    // readings missed while away whenever the user returns to the tab.
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        updateAllPlantsHistory()
         refreshData()
-      }, 5 * 60 * 1000) // 5 minutes
-    
+      }
+    }
+    document.addEventListener("visibilitychange", handleVisibility)
+
     return () => {
       clearInterval(historyInterval)
+      document.removeEventListener("visibilitychange", handleVisibility)
       if (historyUpdateRef.current) {
         clearTimeout(historyUpdateRef.current)
       }
